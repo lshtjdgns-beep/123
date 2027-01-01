@@ -130,11 +130,19 @@ export async function startManualLogin(): Promise<LoginStatus> {
 
 async function readQr(page: Page, flow: LoginFlow) {
   await page.goto(naverLogin.qrLoginUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+  // 요즘 QR 페이지는 "QR 코드 만들기"를 눌러야 QR이 나온다(안 누르면 img가 숨겨진 채로 15초 타임아웃)
+  const create = page.locator(naverLogin.qrCreateButton).first();
+  if (await create.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await create.click();
+    await page.waitForTimeout(800);
+  }
   const img = page.locator(naverLogin.qrImage).first();
   await img.waitFor({ state: "visible", timeout: 15000 });
+  await page.waitForFunction((s) => Boolean((document.querySelector(s) as HTMLImageElement | null)?.getAttribute("src")), naverLogin.qrImage, { timeout: 10000 }).catch(() => {});
   const src = await img.getAttribute("src");
   let dataUrl: string;
-  if (src?.startsWith("data:")) dataUrl = src;
+  // 네이버가 "base64, iVBOR…"처럼 쉼표 뒤에 공백을 넣어 보내서 공백을 지운다
+  if (src?.startsWith("data:")) dataUrl = src.replace(/\s+/g, "");
   else dataUrl = `data:image/png;base64,${(await img.screenshot()).toString("base64")}`;
   const number = (await page.locator(naverLogin.qrNumber).first().textContent({ timeout: 3000 }).catch(() => null))?.trim() ?? null;
   flow.status = { ...flow.status, qrDataUrl: dataUrl, qrNumber: number, qrRefreshedAt: Date.now() };

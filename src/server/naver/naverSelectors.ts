@@ -76,6 +76,8 @@ export const naverLogin = {
   loginUrl: "https://nid.naver.com/nidlogin.login?mode=form&url=https%3A%2F%2Fwww.naver.com",
   qrLoginUrl: "https://nid.naver.com/nidlogin.login?mode=qrcode&url=https%3A%2F%2Fwww.naver.com&locale=ko_KR&svctype=1",
   qrImage: "img[alt='QR Code']",
+  // 2026-12 이후 QR 페이지: "QR 코드 만들기" 버튼을 눌러야 QR이 생성된다(그 전엔 img가 숨겨져 있음). 라이브 확인.
+  qrCreateButton: "button#qrCreateButton, button#qrCreatePlus",
   qrNumber: "div.number",
   sessionCookie: "NID_SES",
   authCookie: "NID_AUT",
