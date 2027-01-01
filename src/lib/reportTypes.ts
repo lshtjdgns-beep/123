@@ -45,6 +45,8 @@ export type DraftReport = {
   keyword: string;
   businessName: string | null;
   rankKeyword: string;
+  /** 사용자가 입력한 가게 주소(초안 화면 재검사 때 근거 자료로 다시 씀) */
+  address?: string | null;
   rank: {
     keyword: string;
     avgCharCount: number;
@@ -79,6 +81,6 @@ export type DraftReport = {
 export const DEFAULT_TARGETS: DraftTargets = {
   minBodyLength: 1300,
   minSubheadingCount: 4,
-  minTableCount: 1,
+  minTableCount: 0,
   maxTitleLength: 32,
 };

@@ -11,6 +11,8 @@ const Body = z.object({
   keyword: z.string().trim().min(1, "키워드를 입력해주세요."),
   rankKeyword: z.string().trim().optional().nullable(),
   businessName: z.string().trim().optional().nullable(),
+  /** 사용자가 직접 입력한 가게 주소(선택) — 사실 자료로 쓰고, 지도 장소 검색에도 쓴다 */
+  address: z.string().trim().max(200).optional().nullable(),
   /** photos/upload가 돌려준 파일 이름들 */
   photoPaths: z.array(z.string()).optional(),
   generateAiPhotos: z.boolean().optional(),

@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Frame, Page } from "playwright";
 import { launchHeadedNaverContext, saveStorageState } from "../browser/playwrightManager";
 import { smartEditor as sel } from "./naverSelectors";
-import { parseMarkedRuns, wrapIntoRunLines, type Mark } from "@/lib/centeredLineWrap";
+import { wrapIntoRunLines, type Mark } from "@/lib/centeredLineWrap";
 import { splitIntoSections, removeFirstMatchingParagraph } from "@/lib/sectionAssignment";
 import { randomExtraGap } from "@/lib/imagePlan";
 import { isLabelParagraph, type ContentBlock } from "@/lib/textToHtml";
@@ -26,6 +26,8 @@ export type PublishInput = {
   sectionCaptions: (string | null)[];
   tags: string[];
   places: string[];
+  /** 정보 박스의 주소 — 대표 장소를 상호명으로 못 찾으면 이걸로 다시 찾는다 */
+  placeAddress?: string | null;
   mode: PublishMode;
   visibility?: Visibility;
   onProgress?: (msg: string) => void;
@@ -50,6 +52,11 @@ type EditorState = {
   verifyHighlightOff: boolean;
   paletteLogged: boolean;
   warnings: string[];
+  /** 대표 장소 지도: 첫 정보 박스(주소) 바로 앞에 한 번 넣는다 */
+  topPlace: string | null;
+  placeAddress: string | null;
+  topPlaceDone: boolean;
+  headingStyleFallbackLogged: boolean;
 };
 
 const wait = (page: Page, ms: number) => page.waitForTimeout(ms);
@@ -434,17 +441,32 @@ async function clickBelowLastComponent(frame: Frame, componentSelector = ".se-co
   await wait(page, 250);
 }
 
-async function insertQuotation(frame: Frame, style: "underline" | "corner") {
+async function insertQuotation(frame: Frame, style: "line" | "underline" | "corner", state?: EditorState) {
   // 드롭다운 토글은 2개 매칭 — 두 번째가 스타일 목록을 연다
   await frame.locator(sel.quotation.dropdownToggle).nth(1).click();
   await wait(frame.page(), 250);
+  if (style === "line") {
+    // 소제목: 글쓴이가 가장 많이 쓰는 라인 인용구(quotation_line, 21개 글에서 65회).
+    // 버튼 이름은 다른 스타일 버튼과 같은 규칙으로 추정 — 없으면 밑줄 인용구로 대신한다.
+    const line = frame.locator(sel.quotation.lineStyleButton).first();
+    if (await line.isVisible({ timeout: 1500 }).catch(() => false)) {
+      await line.click();
+      await wait(frame.page(), 400);
+      return;
+    }
+    if (state && !state.headingStyleFallbackLogged) {
+      state.headingStyleFallbackLogged = true;
+      debugLog("라인 인용구 버튼을 찾지 못해 소제목을 밑줄 인용구로 넣습니다.");
+    }
+    style = "underline";
+  }
   await frame.locator(style === "underline" ? sel.quotation.underlineStyleButton : sel.quotation.cornerStyleButton).first().click();
   await wait(frame.page(), 400);
 }
 
 async function typeHeading(frame: Frame, state: EditorState, text: string) {
   await applyMarks(frame, state, NO_MARKS);
-  await insertQuotation(frame, "underline");
+  await insertQuotation(frame, "line", state);
   await frame.page().keyboard.type(text, { delay: 8 });
   await clickBelowLastComponent(frame, sel.quotation.component);
 }
@@ -454,9 +476,10 @@ async function typeBoxLines(frame: Frame, state: EditorState, lines: string[]) {
   const page = frame.page();
   await applyMarks(frame, state, NO_MARKS);
   await insertQuotation(frame, "corner");
-  for (let i = 0; i < lines.length; i++) {
-    await typeRuns(frame, state, parseMarkedRuns(lines[i]));
-    if (i < lines.length - 1) await page.keyboard.press("Enter");
+  const wrapped = lines.flatMap((l) => wrapIntoRunLines(l));
+  for (let i = 0; i < wrapped.length; i++) {
+    await typeRuns(frame, state, wrapped[i]);
+    if (i < wrapped.length - 1) await page.keyboard.press("Enter");
   }
   await clickBelowLastComponent(frame, sel.quotation.component);
 }
@@ -553,12 +576,17 @@ async function searchPlaceOnce(frame: Frame, query: string): Promise<boolean> {
   return false;
 }
 
-async function insertPlace(frame: Frame, place: string): Promise<boolean> {
+async function insertPlace(frame: Frame, place: string, address?: string | null): Promise<boolean> {
   const page = frame.page();
   await frame.locator(sel.place.insertButton).first().click();
   await frame.locator(sel.place.popup).first().waitFor({ state: "visible", timeout: 10000 });
   // 네이버 지도 정식명은 "OO점" 없이 등록된 경우가 많다
-  const queries = [place, ...(/점$/.test(place) ? [place.replace(/\s*\S*점$/, "").trim() || place.slice(0, -1)] : [])];
+  const queries = [
+    place,
+    ...(/점$/.test(place) ? [place.replace(/\s*\S*점$/, "").trim() || place.slice(0, -1)] : []),
+    // 상호명으로 못 찾으면 주소로(주소를 넣으면 장소가 들어가게 — 사용자 요청)
+    ...(address ? [address] : []),
+  ];
   for (const q of queries) {
     if (!q || !(await searchPlaceOnce(frame, q))) continue;
     const item = frame.locator(sel.place.resultItem).first();
@@ -575,12 +603,12 @@ async function insertPlace(frame: Frame, place: string): Promise<boolean> {
   return false;
 }
 
-async function insertPlaces(frame: Frame, places: string[], onProgress?: (m: string) => void): Promise<boolean[]> {
+async function insertPlaces(frame: Frame, places: string[], onProgress?: (m: string) => void, address?: string | null): Promise<boolean[]> {
   const results: boolean[] = [];
   for (const p of places) {
     onProgress?.(`장소 "${p}" 첨부 중…`);
     try {
-      const ok = await insertPlace(frame, p);
+      const ok = await insertPlace(frame, p, address);
       if (!ok) debugLog(`장소 검색 결과 없음: ${p}`);
       results.push(ok);
     } catch (e) {
@@ -635,7 +663,26 @@ async function submitPublish(frame: Frame, tags: string[], visibility: Visibilit
 
 // ---------------------------------------------------------------- 본문 조립
 
+/**
+ * 대표 장소 지도. 글쓴이 글에서는 "매장 정보" 소제목 → 지도 → 주소·영업시간 인용구 순서라
+ * 첫 정보 박스 바로 앞에 넣는다(정보 박스가 없는 글이면 리드 사진 바로 아래에).
+ */
+async function insertTopPlace(frame: Frame, state: EditorState, onProgress?: (m: string) => void) {
+  if (state.topPlaceDone || !state.topPlace) return;
+  state.topPlaceDone = true;
+  await applyMarks(frame, state, NO_MARKS);
+  const [ok] = await insertPlaces(frame, [state.topPlace], onProgress, state.placeAddress);
+  if (ok) {
+    // 지도 컴포넌트 아래로 나와서 이어 쓴다(이미지와 같은 방식으로 텍스트 커서 확인)
+    await clickBelowLastComponent(frame).catch(() => {});
+    await ensureTextCaret(frame);
+  } else {
+    state.warnings.push(`대표 장소 "${state.topPlace}"${state.placeAddress ? `(주소 ${state.placeAddress})` : ""}를 네이버 지도에서 찾지 못해 지도를 넣지 못했습니다.`);
+  }
+}
+
 async function typeBlock(frame: Frame, state: EditorState, b: ContentBlock) {
+  if (b.type === "photoQuote") await insertTopPlace(frame, state);
   switch (b.type) {
     case "paragraph": return typeParagraph(frame, state, b.text);
     case "heading": return typeHeading(frame, state, b.text);
@@ -655,19 +702,8 @@ async function fillBody(frame: Frame, input: PublishInput, state: EditorState) {
     await insertSingleImage(frame, input.leadImagePath);
   }
 
-  // 글 맨 위(리드 사진 바로 아래)에 대표 장소 지도 — 도입부가 글만 있으면 가독성이 떨어지고,
-  // 장소 정보가 위에 있어야 바로 위치를 확인할 수 있다(사용자 요청). 나머지 장소는 글 끝에.
-  const topPlace = input.places[0];
-  if (topPlace) {
-    const [ok] = await insertPlaces(frame, [topPlace], onProgress);
-    if (ok) {
-      // 지도 컴포넌트 아래로 나와서 이어 쓴다(이미지와 같은 방식으로 텍스트 커서 확인)
-      await clickBelowLastComponent(frame).catch(() => {});
-      await ensureTextCaret(frame);
-    } else {
-      state.warnings.push(`대표 장소 "${topPlace}"를 네이버 지도에서 찾지 못해 글 위에 지도를 넣지 못했습니다.`);
-    }
-  }
+  // 대표 장소 지도는 첫 정보 박스 바로 앞(typeBlock)에서 넣는다. 정보 박스가 없는 글이면 여기서(리드 사진 아래).
+  if (!input.blocks.some((b) => b.type === "photoQuote")) await insertTopPlace(frame, state, onProgress);
 
   const sections = splitIntoSections(input.blocks);
   for (const b of sections[0].blocks) await typeBlock(frame, state, b);
@@ -677,7 +713,8 @@ async function fillBody(frame: Frame, input: PublishInput, state: EditorState) {
     onProgress?.(`본문 입력 중 (소제목 ${idx + 1}/${sections.length - 1})…`);
     await typeHeading(frame, state, sections[s].heading ?? "");
     let blocks = sections[s].blocks;
-    const main = input.sectionImagePaths[idx];
+    const isInfoSection = blocks.some((b) => b.type === "photoQuote");
+    const main = isInfoSection ? null : input.sectionImagePaths[idx];
     const caption = input.sectionCaptions[idx];
     if (main) {
       await insertSingleImage(frame, main);
@@ -689,6 +726,8 @@ async function fillBody(frame: Frame, input: PublishInput, state: EditorState) {
     }
     // 추가 이미지는 몰아넣지 말고 문장 2~3개마다 하나씩
     const extras = [...(input.sectionExtraPaths[idx] ?? [])];
+    // 정보 섹션의 사진은 지도·주소 박스 뒤로 미룬다
+    if (isInfoSection && input.sectionImagePaths[idx]) extras.push(input.sectionImagePaths[idx]!);
     let gap = randomExtraGap();
     let sinceLast = 0;
     for (const b of blocks) {
@@ -720,6 +759,8 @@ export async function publishToNaver(input: PublishInput): Promise<PublishResult
     const state: EditorState = {
       fresh: true, alignmentSet: false, marks: { bold: false, underline: false, highlight: false },
       highlightOff: "noColor", verifyHighlightOff: false, paletteLogged: false, warnings: [],
+      topPlace: input.places[0] ?? null, placeAddress: input.placeAddress ?? null, topPlaceDone: false,
+      headingStyleFallbackLogged: false,
     };
     await fillBody(frame, input, state);
 

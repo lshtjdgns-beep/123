@@ -3,7 +3,7 @@ import { extractJson, generateText, withTimeout } from "./claudeClient";
 import { buildDraftSystemPrompt, buildDraftUserPrompt, buildRewriteInstruction, titleMaxLength, type PromptPhoto } from "./prompts/draftPrompt";
 import { maxOverlapAgainstSources } from "./similarity";
 import {
-  capEmphasisPerSection, evaluateChecks, filterPlaces, insertTableOfContents, normalizeTables, parseDraftOutput,
+  capEmphasisPerSection, evaluateChecks, filterPlaces, normalizeTables, parseDraftOutput,
   type ParsedDraft,
 } from "./draftChecks";
 import { finalizeTags } from "../seo/tagGenerator";
@@ -27,7 +27,8 @@ export function computeTargets(keyword: string, business: string | null, rank: R
   return {
     minBodyLength: clamp(Math.max(1300, rec?.charCount || Math.round(rank.avgCharCount)), 1300, 4500),
     minSubheadingCount: clamp(Math.max(4, rec?.subheadingCount || Math.round(rank.avgImageCount) - 1), 4, 8),
-    minTableCount: clamp(Math.max(1, Math.round(rec?.tableCount ?? rank.avgTableCount)), 1, 3),
+    // 표는 요구하지 않는다 — 글쓴이가 표를 쓰지 않음(직접 쓴 글 21개 중 0개). 상위노출 글이 표를 써도 따라 하지 않음
+    minTableCount: 0,
     maxTitleLength,
   };
 }
@@ -91,6 +92,8 @@ ${input.styleSummary ? `[B) 말투 분석]\n${input.styleSummary}` : "[B) 말투
 export type GenerateDraftInput = {
   keyword: string;
   businessName: string | null;
+  /** 사용자가 직접 입력한 가게 주소 */
+  address?: string | null;
   sources: { type: string; title: string; excerpt: string | null }[];
   rank: RankInsights | null;
   style: StyleProfile | null;
@@ -122,13 +125,14 @@ export async function generateDraft(input: GenerateDraftInput): Promise<Generate
     hasRankAnalysis: Boolean(rank),
   });
   const userPrompt = buildDraftUserPrompt({
-    keyword, businessName, targets,
+    keyword, businessName, targets, address: input.address ?? null,
     sources: input.sources,
     rankSummary: rank?.summaryText ?? null,
     styleFragment: style?.promptFragment ?? null,
     photos,
   });
-  const factCorpus = buildFactCorpus(input.sources, input.photos);
+  // 사용자가 입력한 주소도 사실 근거(주소 속 번지·출구 번호가 "근거 없음"으로 잡히지 않게)
+  const factCorpus = [buildFactCorpus(input.sources, input.photos), input.address ?? ""].join("\n");
   const overlapSources = [...input.sources.map((s) => s.excerpt ?? ""), ...(rank?.posts.map((p) => p.fullText) ?? [])];
 
   const rounds: VerificationRound[] = [];
@@ -172,7 +176,7 @@ export async function generateDraft(input: GenerateDraftInput): Promise<Generate
   // ---- safety net (모델이 규칙을 안 지켜도 최종 방어) ----
   let blocks = capEmphasisPerSection(parsed.blocks);
   blocks = normalizeTables(blocks);
-  blocks = insertTableOfContents(blocks);
+  // 목차는 넣지 않는다 — 글쓴이가 쓰지 않는 구성(사용자 블로그 21개 글 분석: 목차 0회)
   const tags = finalizeTags(parsed.tags, { title: parsed.title, keyword, businessName });
   const places = filterPlaces(parsed.places, businessName);
 

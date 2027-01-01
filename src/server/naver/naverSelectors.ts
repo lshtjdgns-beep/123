@@ -15,8 +15,11 @@ export const smartEditor = {
   librarySidebarCloseButton: "button.se-sidebar-close-button",
   quotation: {
     dropdownToggle: ".se-toolbar-item-insert-quotation button", // 2개 매칭, .nth(1) 사용
-    underlineStyleButton: "button.se-toolbar-option-insert-quotation-quotation_underline-button", // 소제목용(4번째 스타일)
-    cornerStyleButton: "button.se-toolbar-option-insert-quotation-quotation_corner-button", // 목차/사진텍스트용(6번째 스타일)
+    // 소제목: 글쓴이가 가장 많이 쓰는 라인 인용구(글 HTML의 se-l-quotation_line). 버튼 이름은 아래 두 버튼과
+    // 같은 규칙으로 만든 추정값 — 라이브 미확인, 못 찾으면 밑줄 인용구로 대체하고 editor-debug.log에 남긴다.
+    lineStyleButton: "button.se-toolbar-option-insert-quotation-quotation_line-button",
+    underlineStyleButton: "button.se-toolbar-option-insert-quotation-quotation_underline-button", // 소제목 대체용(4번째 스타일)
+    cornerStyleButton: "button.se-toolbar-option-insert-quotation-quotation_corner-button", // 주소·영업시간 정보 박스용(6번째 스타일)
     component: ".se-component.se-quotation",
   },
   highlight: {

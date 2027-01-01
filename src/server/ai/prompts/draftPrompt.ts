@@ -14,6 +14,8 @@ export type PromptPhoto = { index: number; description: string; suggestedSection
 export type DraftPromptInput = {
   keyword: string;
   businessName: string | null;
+  /** 사용자가 직접 입력한 가게 주소 — 확실한 사실 자료로 취급 */
+  address?: string | null;
   targets: DraftTargets;
   sources: { type: string; title: string; excerpt: string | null }[];
   rankSummary: string | null;
@@ -44,17 +46,21 @@ export function buildDraftSystemPrompt(opts: {
   rules.push(
     `2. 본문 키워드 횟수: 대표키워드 "${keyword}"는 본문(소제목 포함)에 5~7번 들어가야 합니다(정확히 몇 번이 아니라 5~7번 범위). 도입부 첫 문단에 1번, 나머지는 소제목 섹션과 마무리에 고르게 분산하세요. 한 문단에 몰아넣지 마세요.`,
   );
-  rules.push(`3. 소제목은 ${targets.minSubheadingCount}개 이상, 각각 한 줄에 [[H]]소제목[[/H]] 형식으로 쓰세요.`);
-  rules.push("4. 도입부 첫 문장은 독자가 계속 읽고 싶어지는 후킹 문장으로 시작하세요.");
+  rules.push(
+    `3. 소제목은 ${targets.minSubheadingCount}개 이상, 각각 한 줄에 [[H]]소제목[[/H]] 형식으로 쓰세요. 소제목은 2~12자 정도로 짧고 편하게 쓰세요(예: 매장 정보, 매장 내부, 메뉴, 주차는?, 국물이 깊다). 첫 소제목은 "매장 정보", 마지막 소제목은 "총평"으로 하세요.`,
+  );
+  rules.push("4. 도입부는 인사와 방문 계기만 2~6문장으로 짧게 쓰고 바로 \"매장 정보\" 소제목으로 넘어가세요. 첫 문장은 독자가 계속 읽고 싶어지게 쓰세요.");
   rules.push(
     "5. 강조 규칙: 각 소제목 섹션마다 **굵게** 또는 __밑줄__ 강조를 합쳐서 1~2번, ==노란 하이라이트==를 정확히 1번 쓰세요. 노란 하이라이트는 그 섹션에서 독자가 꼭 기억해야 할 가장 중요한 짧은 구절(5~20자)에만 쓰고, 문장 전체나 여러 문장에 칠하지 마세요. 도입부(첫 소제목 전)에는 어떤 강조도 쓰지 마세요.",
     "5-1. 정보 라벨: 영업시간·브레이크타임·주차·예약·위치·가격·메뉴·웨이팅처럼 정보 항목을 안내할 때는 항목 이름만 한 줄에 굵게 쓰고(예: **주차**), 바로 다음 줄부터 내용을 쓰세요. 라벨 줄은 항목 이름만(2~8자) 쓰고 문장을 붙이지 마세요. 라벨 줄은 5번의 강조 횟수에 포함되지 않습니다.",
-    "5-2. 정보 박스: 주소와 영업시간(휴무일·브레이크타임 포함)이 자료에 있으면 글 전체에서 딱 한 번만 [[정보]] 블록에 정리하고, 이 블록은 <body>의 맨 처음(도입부 문장보다 위)에 두세요. 줄마다 '주소: …', '영업시간: …'처럼 쓰고, 자료에 없는 항목은 쓰지 마세요(둘 다 없으면 [[정보]] 블록을 쓰지 마세요). 그 밖의 내용(가게 소개, 사진 속 문구, 메뉴 설명)은 인용구나 박스로 만들지 말고 일반 문장으로 쓰세요.",
+    "5-2. 정보 박스: 주소와 영업시간(휴무일·브레이크타임 포함)이 자료에 있으면 글 전체에서 딱 한 번만 [[정보]] 블록에 정리하고, 이 블록은 '매장 정보' 소제목 바로 아래에 두세요. 줄마다 '주소: …', '영업시간: …', '브레이크타임: …', '라스트오더: …', '휴무: …'처럼 쓰고, 자료에 없는 항목은 쓰지 마세요(둘 다 없으면 [[정보]] 블록을 쓰지 마세요). 그 밖의 내용(가게 소개, 사진 속 문구, 메뉴 설명)은 인용구나 박스로 만들지 말고 일반 문장으로 쓰세요.",
   );
   rules.push("6. 한 문장은 한 줄에 쓰세요. 한 줄에 여러 문장을 이어 쓰지 마세요(줄바꿈으로 문장을 나누세요).");
   rules.push(`7. 본문은 공백 제외 ${targets.minBodyLength}자 이상 쓰세요. 다만 자료가 부족하면 지어내서 늘리지 말고, 확인 방법 안내나 일반적인 팁으로 채우세요.`);
   rules.push(
-    `8. 표는 ${targets.minTableCount}개 이상, [[TABLE]] 다음 줄부터 행마다 "칸 | 칸 | 칸" 형식으로 쓰고 [[/TABLE]]로 닫으세요. 표는 정확히 3열 × 3행(첫 행은 머리글)으로 만드세요. 표 내용에도 14번 규칙이 적용됩니다 — 자료에 없는 가격표는 만들지 말고, 체크리스트·비교·방문 팁처럼 사실을 지어내지 않는 형태로 만드세요.`,
+    targets.minTableCount > 0
+      ? `8. 표는 ${targets.minTableCount}개 이상, [[TABLE]] 다음 줄부터 행마다 "칸 | 칸 | 칸" 형식으로 쓰고 [[/TABLE]]로 닫으세요. 표는 정확히 3열 × 3행(첫 행은 머리글)으로 만드세요. 표 내용에도 14번 규칙이 적용됩니다.`
+      : "8. 표([[TABLE]])는 쓰지 마세요. 메뉴와 가격은 '메뉴명 - 가격'처럼 한 줄에 하나씩 일반 문장으로 쓰세요(자료에 있는 것만). 목차도 쓰지 마세요.",
   );
   rules.push(
     "9. <places>에는 이 글이 소개하는 실제 장소(상호명)만 쉼표로 나열하세요. '마포역 근처예요'처럼 단순 위치 설명으로 언급한 역·터미널·정류장 같은 교통 관련 지명은 넣지 마세요.",
@@ -92,19 +98,18 @@ ${tone}
 <primary_keyword>${keyword}</primary_keyword>
 <title>제목</title>
 <body>
+도입부 문장(한 줄에 한 문장, 2~6문장)
+[[H]]매장 정보[[/H]]
 [[정보]]
 주소: (자료에 있을 때만)
 영업시간: (자료에 있을 때만)
 [[/정보]]
-도입부 문장(한 줄에 한 문장)
-[[H]]소제목[[/H]]
+주차·예약 안내 문장(자료에 있을 때만)
+[[H]]짧은 소제목[[/H]]
 본문 문장…
-[[TABLE]]
-머리글 | 머리글 | 머리글
-칸 | 칸 | 칸
-칸 | 칸 | 칸
-[[/TABLE]]
 …
+[[H]]총평[[/H]]
+마무리 문장…
 </body>
 <tags>태그1,태그2,…</tags>
 <places>장소1,장소2</places>${opts.hasPhotos ? "\n<photo_sections>1:1,2:2</photo_sections>" : ""}`;
@@ -114,6 +119,7 @@ export function buildDraftUserPrompt(input: DraftPromptInput): string {
   const parts: string[] = [];
   parts.push(`관심 키워드(대표키워드): ${input.keyword}`);
   if (input.businessName) parts.push(`홍보할 상호명: ${input.businessName}`);
+  if (input.address) parts.push(`가게 주소(사용자가 직접 확인한 정보, [[정보]]의 주소로 그대로 쓰세요): ${input.address}`);
 
   const src = input.sources.slice(0, 15);
   parts.push(
@@ -140,7 +146,7 @@ export function buildDraftUserPrompt(input: DraftPromptInput): string {
   if (input.rankSummary) parts.push("", "[상위노출 분석]", input.rankSummary);
   if (input.styleFragment) parts.push("", input.styleFragment);
 
-  parts.push("", `목표: 공백 제외 ${input.targets.minBodyLength}자 이상, 소제목 ${input.targets.minSubheadingCount}개 이상, 표 ${input.targets.minTableCount}개 이상, 제목 ${input.targets.maxTitleLength}자 이내.`);
+  parts.push("", `목표: 공백 제외 ${input.targets.minBodyLength}자 이상, 소제목 ${input.targets.minSubheadingCount}개 이상${input.targets.minTableCount > 0 ? `, 표 ${input.targets.minTableCount}개 이상` : ", 표 없음"}, 제목 ${input.targets.maxTitleLength}자 이내.`);
   parts.push("시스템 프롬프트의 출력 형식대로만 작성하세요.");
   return parts.join("\n");
 }

@@ -16,7 +16,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/draft/[draftId]
   if (!draft) return NextResponse.json({ error: "초안을 찾을 수 없습니다." }, { status: 404 });
   const targets = draft.report?.targets ?? { ...DEFAULT_TARGETS, maxTitleLength: titleMaxLength(draft.keyword, draft.businessName) };
   const sources = getSourcesByKeyword(draft.keyword);
-  const factCorpus = [...sources.map((s) => `${s.title} ${s.excerpt ?? ""}`), draft.report?.photos?.corpus ?? ""].join("\n");
+  const factCorpus = [...sources.map((s) => `${s.title} ${s.excerpt ?? ""}`), draft.report?.photos?.corpus ?? "", draft.report?.address ?? ""].join("\n");
   const checks: VerificationCheck[] = evaluateChecks({
     title: draft.title,
     blocks: htmlToBlocks(draft.bodyHtml),

@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode } from "react";
 import { isLabelParagraph, plainTextToBlocks, type ContentBlock } from "@/lib/textToHtml";
-import { parseMarkedRuns, wrapIntoRunLines, type Run } from "@/lib/centeredLineWrap";
+import { wrapIntoRunLines, type Run } from "@/lib/centeredLineWrap";
 import { splitIntoSections, findSectionCaption, removeFirstMatchingParagraph } from "@/lib/sectionAssignment";
 import { planImages } from "@/lib/imagePlan";
 
@@ -33,11 +33,22 @@ function Paragraph({ text }: { text: string }) {
 }
 
 function Box({ lines }: { lines: string[] }) {
+  // 발행 때처럼 줄을 짧게 감는다("경기 안양시 만안구 / 안양로329번길 23")
   return (
     <div className="mx-auto my-5 max-w-md rounded border-2 border-dashed border-line px-5 py-4 text-center leading-7">
-      {lines.map((l, i) => (
-        <span key={i} className="block">{parseMarkedRuns(l).map((r, j) => <RunSpan key={j} run={r} />)}</span>
+      {lines.flatMap((l) => wrapIntoRunLines(l)).map((line, i) => (
+        <span key={i} className="block">{line.map((r, j) => <RunSpan key={j} run={r} />)}</span>
       ))}
+    </div>
+  );
+}
+
+function PlaceCard({ name }: { name: string }) {
+  // 실제 발행 땐 네이버 지도 장소 카드가 들어가는 자리
+  return (
+    <div className="mx-auto my-4 flex max-w-md items-center gap-3 rounded-lg border border-line px-4 py-3 text-left text-sm">
+      <span aria-hidden>📍</span>
+      <span><b>{name}</b><span className="block text-xs text-muted">네이버 지도 장소 카드</span></span>
     </div>
   );
 }
@@ -86,19 +97,17 @@ export default function DraftPreview({ title, bodyText, images, tags, places = [
   const blocks = plainTextToBlocks(bodyText);
   const sections = splitIntoSections(blocks);
   const plan = planImages(images, sections.length - 1);
+  // 지도는 발행과 같게 첫 정보 박스 바로 앞에(정보 박스가 없으면 리드 사진 아래)
+  const firstInfo = blocks.find((b) => b.type === "photoQuote");
+  const hasInfo = Boolean(firstInfo);
+  const place = (b: ContentBlock) => (places[0] && b === firstInfo ? <PlaceCard name={places[0]} /> : null);
 
   return (
     <article className="mx-auto max-w-2xl rounded-xl border border-line bg-surface px-5 py-8">
       <h1 className="mb-6 border-b border-line pb-4 text-2xl font-bold">{title || "(제목 없음)"}</h1>
       {plan.lead && <Img img={plan.lead} />}
-      {places[0] && (
-        // 실제 발행 땐 네이버 지도 장소 카드가 들어가는 자리(리드 사진 바로 아래)
-        <div className="mx-auto my-4 flex max-w-md items-center gap-3 rounded-lg border border-line px-4 py-3 text-left text-sm">
-          <span aria-hidden>📍</span>
-          <span><b>{places[0]}</b><span className="block text-xs text-muted">네이버 지도 장소 카드</span></span>
-        </div>
-      )}
-      {sections[0].blocks.map((b, i) => <Block key={`i${i}`} b={b} />)}
+      {places[0] && !hasInfo && <PlaceCard name={places[0]} />}
+      {sections[0].blocks.map((b, i) => <Fragment key={`i${i}`}>{place(b)}<Block b={b} /></Fragment>)}
       {sections.slice(1).map((s, si) => {
         const main = plan.sectionMain[si];
         const caption = main ? findSectionCaption(s) : null;
@@ -117,6 +126,7 @@ export default function DraftPreview({ title, bodyText, images, tags, places = [
               if (extra) since = 0;
               return (
                 <Fragment key={bi}>
+                  {place(b)}
                   <Block b={b} />
                   {extra && <Img img={extra} />}
                 </Fragment>

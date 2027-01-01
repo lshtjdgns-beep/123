@@ -48,7 +48,7 @@ export function parseDraftOutput(text: string, photoCount = 0): ParsedDraft {
     primaryKeyword: tag(text, "primary_keyword") ?? "",
     title,
     bodyText,
-    blocks: moveInfoBoxToTop(limitInfoBox(splitParagraphsBySentence(plainTextToBlocks(bodyText)))),
+    blocks: placeInfoSection(limitInfoBox(splitParagraphsBySentence(plainTextToBlocks(bodyText)))),
     tags: split(tag(text, "tags")).map(normalizeTag).filter(Boolean),
     places: split(tag(text, "places")),
     photoSections,
@@ -77,10 +77,10 @@ export const visibleCharCount = (s: string) => stripMarkers(s).replace(/\s/g, ""
  * 통과"인데 실제 화면엔 8번 나오는 괴리가 생긴다(실제 버그). 아직 목차가 없으면
  * 소제목 텍스트를 한 번 더 넣어서 근사한다.
  */
-export function countingText(blocks: ContentBlock[]): string {
+export function countingText(blocks: ContentBlock[], opts: { tocPlanned?: boolean } = {}): string {
   const base = blocksToVisibleText(blocks);
-  const hasToc = blocks.some((b) => b.type === "toc");
-  if (hasToc) return base;
+  // 목차는 글쓴이가 쓰지 않아서(사용자 블로그 분석) 기본으로 넣지 않는다 — 넣을 계획일 때만 근사
+  if (!opts.tocPlanned || blocks.some((b) => b.type === "toc")) return base;
   const headings = blocks.filter((b) => b.type === "heading").map((b) => (b as { text: string }).text);
   return `${base}\n${headings.join("\n")}`;
 }
@@ -172,18 +172,18 @@ export function evaluateChecks(input: EvaluateInput): VerificationCheck[] {
   add("제목 길이", tl > 0 && tl <= targets.maxTitleLength, `${tl}자 / 최대 ${targets.maxTitleLength}자`,
     `제목이 ${tl}자입니다. 키워드${business ? "와 상호명" : ""}은 유지하면서 ${targets.maxTitleLength}자 이내로 줄이세요.`);
 
-  // 4. 본문 키워드 5~7번 (목차 포함 카운트)
+  // 4. 본문 키워드 5~7번 (소제목 포함 카운트)
   const ct = countingText(blocks);
   const bk = countPhrase(ct, keyword);
-  add(`본문 키워드 ${KEYWORD_MIN}~${KEYWORD_MAX}번`, bk >= KEYWORD_MIN && bk <= KEYWORD_MAX, `${bk}번(목차 포함)`,
+  add(`본문 키워드 ${KEYWORD_MIN}~${KEYWORD_MAX}번`, bk >= KEYWORD_MIN && bk <= KEYWORD_MAX, `${bk}번(소제목 포함)`,
     bk < KEYWORD_MIN
       ? `본문에 대표키워드 "${keyword}"가 ${bk}번 들어갔습니다. ${KEYWORD_MIN}번 이상이 되도록 ${KEYWORD_MIN - bk}번 이상 더 넣으세요(키워드가 없는 소제목 섹션과 마무리에 자연스럽게).`
-      : `본문에 대표키워드 "${keyword}"가 ${bk}번 들어갔습니다(소제목·목차 포함). ${KEYWORD_MAX}번 이하가 되도록 ${bk - KEYWORD_MAX}번 이상 줄이세요(같은 문단에 몰려 있는 곳부터 '이곳', '여기' 같은 표현으로 바꾸세요).`);
+      : `본문에 대표키워드 "${keyword}"가 ${bk}번 들어갔습니다(소제목 포함). ${KEYWORD_MAX}번 이하가 되도록 ${bk - KEYWORD_MAX}번 이상 줄이세요(같은 문단에 몰려 있는 곳부터 '이곳', '여기' 같은 표현으로 바꾸세요).`);
 
   // 5. 본문 상호명 5~7번
   if (business) {
     const bb = countPhrase(ct, business);
-    add(`본문 상호명 ${KEYWORD_MIN}~${KEYWORD_MAX}번`, bb >= KEYWORD_MIN && bb <= KEYWORD_MAX, `${bb}번(목차 포함)`,
+    add(`본문 상호명 ${KEYWORD_MIN}~${KEYWORD_MAX}번`, bb >= KEYWORD_MIN && bb <= KEYWORD_MAX, `${bb}번(소제목 포함)`,
       bb < KEYWORD_MIN
         ? `본문에 상호명 "${business}"가 ${bb}번 들어갔습니다. ${KEYWORD_MIN}번 이상이 되도록 ${KEYWORD_MIN - bb}번 이상 더 넣으세요.`
         : `본문에 상호명이 ${bb}번 들어갔습니다. ${KEYWORD_MAX}번 이하가 되도록 ${bb - KEYWORD_MAX}번 이상 줄이세요(같은 문단에 몰려 있는 곳부터 '이곳', '여기' 같은 표현으로 바꾸세요).`);
@@ -216,7 +216,7 @@ export function evaluateChecks(input: EvaluateInput): VerificationCheck[] {
 
   // 11. 표
   const tc = blocks.filter((b) => b.type === "table").length;
-  add("표 개수", tc >= targets.minTableCount, `${tc}개 / 최소 ${targets.minTableCount}개`,
+  if (targets.minTableCount > 0) add("표 개수", tc >= targets.minTableCount, `${tc}개 / 최소 ${targets.minTableCount}개`,
     `표가 ${tc}개입니다. [[TABLE]] 형식(3열×3행)으로 ${targets.minTableCount}개 이상 넣으세요. 자료에 없는 가격표 대신 체크리스트·비교·방문 팁 형태로 만드세요.`);
 
   // 12. 강조 규칙(하나로 합쳐서)
@@ -322,29 +322,66 @@ export function normalizeTables(blocks: ContentBlock[]): ContentBlock[] {
 const INFO_LINE = /(주소|위치|영업|운영|시간|휴무|브레이크|라스트\s*오더|정기)/;
 /** "주소: …", "영업시간: …"처럼 항목 이름으로 시작하는 줄 — 진짜 정보 박스를 고르는 점수 */
 const INFO_LABELED = /^(주소|위치|영업\s*시간|운영\s*시간|휴무일?|정기\s*휴무|브레이크\s*타임|라스트\s*오더)\s*[:：]/;
+const ADDRESS_LINE = /^(주소|위치)\s*[:：]?\s*/;
+const HOURS_LABEL = /^(영업\s*시간|운영\s*시간|휴무일?|정기\s*휴무|브레이크\s*타임|라스트\s*오더)\s*[:：]?\s*/;
+
+/** "주소: 경기 …" → ["주소", "경기 …"]처럼 항목 이름을 한 줄에, 내용을 다음 줄에(글쓴이 방식) */
+function labelOnOwnLine(line: string, re: RegExp): string[] {
+  const m = re.exec(stripMarkers(line));
+  if (!m) return [line];
+  const rest = stripMarkers(line).slice(m[0].length).trim();
+  const label = m[1].replace(/\s+/g, "");
+  return rest ? [label === "위치" ? "주소" : label, rest] : [label === "위치" ? "주소" : label];
+}
+
+/**
+ * ㄱㄴ 모양 인용구(정보 박스)를 남발하면 글이 광고처럼 보여 신뢰가 떨어진다(사용자 피드백).
+ * → 주소·영업시간 관련 줄이 가장 많은 박스 하나만 고르고, 글쓴이처럼 "주소" 박스와 "영업시간" 박스
+ *   두 개로 나눈다(항목 이름은 한 줄, 내용은 다음 줄). 정보와 무관한 줄은 버린다.
+ */
 export function limitInfoBox(blocks: ContentBlock[]): ContentBlock[] {
-  // 박스 후보마다 남길 줄과 점수를 계산하고, 점수가 가장 높은(같으면 먼저 나온) 박스 하나만 남긴다
   let best = -1;
   let bestScore = 0;
-  let bestText = "";
+  let bestLines: string[] = [];
   blocks.forEach((b, i) => {
     if (b.type !== "photoQuote") return;
     const lines = b.text.split("\n").map((l) => l.trim()).filter((l) => l && INFO_LINE.test(stripMarkers(l)));
     if (!lines.length) return;
     const score = lines.filter((l) => INFO_LABELED.test(stripMarkers(l))).length * 10 + lines.length;
-    if (score > bestScore) { best = i; bestScore = score; bestText = lines.join("\n"); }
+    if (score > bestScore) { best = i; bestScore = score; bestLines = lines; }
   });
+  const address = bestLines.filter((l) => ADDRESS_LINE.test(stripMarkers(l))).flatMap((l) => labelOnOwnLine(l, ADDRESS_LINE));
+  const hours = bestLines.filter((l) => !ADDRESS_LINE.test(stripMarkers(l))).flatMap((l) => labelOnOwnLine(l, HOURS_LABEL));
+  const boxes: ContentBlock[] = [
+    ...(address.length ? [{ type: "photoQuote" as const, text: address.join("\n") }] : []),
+    ...(hours.length ? [{ type: "photoQuote" as const, text: hours.join("\n") }] : []),
+  ];
   return blocks.flatMap((b, i): ContentBlock[] => {
     if (b.type !== "photoQuote") return [b];
-    return i === best ? [{ type: "photoQuote", text: bestText }] : [];
+    return i === best ? boxes : [];
   });
 }
 
-/** 정보 박스(주소·영업시간)는 글 맨 위, 도입부 문장보다 먼저 — 장소 지도 바로 아래에 오도록(사용자 요청) */
-export function moveInfoBoxToTop(blocks: ContentBlock[]): ContentBlock[] {
-  const box = blocks.find((b) => b.type === "photoQuote");
-  return box ? [box, ...blocks.filter((b) => b !== box)] : blocks;
+const INFO_HEADING = /매장\s*정보|가게\s*정보|위치|찾아가|주소|영업\s*시간/;
+
+/**
+ * 정보 박스(주소·영업시간)는 "매장 정보" 소제목 바로 아래, 도입부 다음에 — 글쓴이의 실제 글 구성.
+ * 그런 소제목이 없으면 첫 소제목 앞에 "매장 정보" 소제목을 만들어 넣는다. (장소 지도는 발행 때
+ * 첫 정보 박스 바로 앞에 들어간다.)
+ */
+export function placeInfoSection(blocks: ContentBlock[]): ContentBlock[] {
+  const boxes = blocks.filter((b) => b.type === "photoQuote");
+  if (!boxes.length) return blocks;
+  const rest = blocks.filter((b) => b.type !== "photoQuote");
+  const infoHeading = rest.findIndex((b) => b.type === "heading" && INFO_HEADING.test(b.text));
+  if (infoHeading >= 0) return [...rest.slice(0, infoHeading + 1), ...boxes, ...rest.slice(infoHeading + 1)];
+  const firstHeading = rest.findIndex((b) => b.type === "heading");
+  const at = firstHeading >= 0 ? firstHeading : rest.length;
+  return [...rest.slice(0, at), { type: "heading", text: "매장 정보" }, ...boxes, ...rest.slice(at)];
 }
+
+/** @deprecated 예전 이름 — placeInfoSection을 쓴다 */
+export const moveInfoBoxToTop = placeInfoSection;
 
 /** 교통 관련 지명 제외: 역/터미널/정류장으로 끝나면 상호명이 아닌 한 제거 */
 export function filterPlaces(places: string[], businessName: string | null): string[] {

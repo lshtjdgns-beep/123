@@ -37,6 +37,7 @@ export default function RunPipelinePanel() {
   const [keyword, setKeyword] = useState("");
   const [rankKeyword, setRankKeyword] = useState("");
   const [businessName, setBusinessName] = useState("");
+  const [address, setAddress] = useState("");
   const [generateAiPhotos, setGenerateAiPhotos] = useState(true);
   const [generateCardImages, setGenerateCardImages] = useState(false);
   const [autoSaveDraft, setAutoSaveDraft] = useState(true);
@@ -121,7 +122,7 @@ export default function RunPipelinePanel() {
       const r = await api<{ runId: string }>("/api/run", {
         method: "POST",
         json: {
-          keyword, rankKeyword: rankKeyword || null, businessName: businessName || null,
+          keyword, rankKeyword: rankKeyword || null, businessName: businessName || null, address: address || null,
           photoPaths: photos.map((p) => p.name), generateAiPhotos, generateCardImages, autoSaveDraft,
         },
       });
@@ -161,6 +162,10 @@ export default function RunPipelinePanel() {
         <div>
           <label className="label" htmlFor="bn">홍보 상호명 (선택)</label>
           <input id="bn" className="input" value={businessName} onChange={(e) => setBusinessName(e.target.value)} placeholder="예: 어반플랜트 합정점" />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor="addr">가게 주소 (선택 — 넣으면 정보 박스에 그대로 쓰고, 지도 장소도 이 주소로 찾아요)</label>
+          <input id="addr" className="input" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="예: 경기 안양시 만안구 안양로329번길 23" />
         </div>
       </div>
 

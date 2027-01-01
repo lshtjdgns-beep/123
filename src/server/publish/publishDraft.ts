@@ -6,7 +6,7 @@ import { recordPublish } from "../db/repositories/publishedPosts";
 import { getActiveBlogId } from "../db/repositories/settings";
 import { publishToNaver, type PublishMode, type PublishResult, type Visibility } from "../naver/publisher";
 import { htmlToBlocks } from "@/lib/textToHtml";
-import { moveInfoBoxToTop } from "../ai/draftChecks";
+import { placeInfoSection } from "../ai/draftChecks";
 import { sectionCaptions } from "@/lib/sectionAssignment";
 import { planImages } from "@/lib/imagePlan";
 
@@ -33,8 +33,11 @@ export async function publishDraftToNaver(
       recordPublish(draftId, { success: false, error });
       return { success: false, url: null, error };
     }
-    // 예전에 만든 초안도 정보 박스(주소·영업시간)는 글 맨 위로
-    const blocks = moveInfoBoxToTop(htmlToBlocks(draft.bodyHtml));
+    // 예전에 만든 초안도 정보 박스(주소·영업시간)는 "매장 정보" 소제목 아래로
+    const blocks = placeInfoSection(htmlToBlocks(draft.bodyHtml));
+    // 지도 장소 검색이 상호명으로 실패하면 주소로 다시 찾는다
+    const addressBox = blocks.find((b) => b.type === "photoQuote" && /^주소/.test(b.text));
+    const placeAddress = addressBox && addressBox.type === "photoQuote" ? addressBox.text.split("\n").slice(1).join(" ").trim() || null : null;
     const headingCount = blocks.filter((b) => b.type === "heading").length;
     const images = listImagesForDraft(draftId).map((i) => ({ id: i.id, slotIndex: i.slot_index, sourceRef: i.source_ref, path: i.processed_path }));
     const plan = planImages(images, headingCount);
@@ -50,6 +53,7 @@ export async function publishDraftToNaver(
       sectionCaptions: captions,
       tags: draft.tags,
       places: draft.places,
+      placeAddress,
       mode,
       visibility: opts.visibility,
       onProgress: opts.onProgress,

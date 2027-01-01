@@ -18,6 +18,7 @@ export type PipelineInput = {
   keyword: string;
   rankKeyword?: string | null;
   businessName?: string | null;
+  address?: string | null;
   photoPaths?: string[];
   generateAiPhotos?: boolean;
   generateCardImages?: boolean;
@@ -31,6 +32,7 @@ export type PipelineInput = {
 export async function runPipeline(runId: string, input: PipelineInput): Promise<void> {
   const keyword = input.keyword.trim();
   const businessName = input.businessName?.trim() || null;
+  const address = input.address?.trim() || null;
   const rankKeyword = input.rankKeyword?.trim() || keyword;
   const photoPaths = input.photoPaths ?? [];
   const detail = (d: string) => updateRun(runId, { detail: d });
@@ -83,7 +85,7 @@ export async function runPipeline(runId: string, input: PipelineInput): Promise<
     // 6. 초안 생성 + 검증 루프
     updateRun(runId, { status: "generating", detail: "초안 작성 중…" });
     const draft = await generateDraft({
-      keyword, businessName,
+      keyword, businessName, address,
       sources: sources.map((s) => ({ type: s.type, title: s.title, excerpt: s.excerpt ?? null })),
       rank,
       style: style.profile,
@@ -92,7 +94,7 @@ export async function runPipeline(runId: string, input: PipelineInput): Promise<
     });
 
     const report: DraftReport = {
-      keyword, businessName, rankKeyword,
+      keyword, businessName, rankKeyword, address,
       rank: rank
         ? {
             keyword: rank.keyword,

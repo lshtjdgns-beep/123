@@ -13,11 +13,12 @@ import { wrapIntoCenteredLines, visibleLength, MAX_LINE } from "../src/lib/cente
 import { blocksToHtml, htmlToBlocks, plainTextToBlocks, blocksToPlainText, type ContentBlock } from "../src/lib/textToHtml";
 import {
   splitParagraphsBySentence, findUnsupportedFacts, evaluateChecks, capEmphasisPerSection, insertTableOfContents,
-  filterPlaces, countPhrase, parseDraftOutput,
+  filterPlaces, parseDraftOutput,
 } from "../src/server/ai/draftChecks";
 import { finalizeTags, isComposedOfTitleWords } from "../src/server/seo/tagGenerator";
 import { computeEndingStats } from "../src/server/style/styleProfileBuilder";
 import { parseAnalysis } from "../src/server/images/photoAnalysis";
+import { parsePostHtml, analyzeStructure, renderExample } from "../src/server/style/postStructure";
 import { planImages } from "../src/lib/imagePlan";
 import { isLabelParagraph } from "../src/lib/textToHtml";
 import { splitIntoSections, findSectionCaption } from "../src/lib/sectionAssignment";
@@ -147,7 +148,7 @@ test("근거 없는 정보: 자료에 없는 가격/시각/출구만 잡는다(�
   assert.deepEqual(found.sort(), ["15:00", "17,000원", "20:30"].sort());
 });
 
-test("정보 박스(ㄱㄴ 인용구)는 글 전체 1개, 주소·영업시간 줄만", () => {
+test("정보 박스: 진짜 정보 박스 하나만 골라 '주소' 박스와 '영업시간' 박스로 나눈다(항목 이름은 한 줄)", () => {
   const p = parseDraftOutput(`<title>t</title><body>
 도입이에요.
 [[사진텍스트]]
@@ -157,16 +158,16 @@ test("정보 박스(ㄱㄴ 인용구)는 글 전체 1개, 주소·영업시간 �
 [[정보]]
 주소: 서울 마포구 월드컵로 1
 영업시간: 매일 11:00 - 21:00
+브레이크타임: 15:00~17:00
 맛있고 건강한 음식
 [[/정보]]
 [[정보]]
 영업시간: 또 있음
 [[/정보]]
 </body>`);
-  const boxes = p.blocks.filter((b) => b.type === "photoQuote");
-  assert.equal(boxes.length, 1);
+  const boxes = p.blocks.filter((b) => b.type === "photoQuote").map((b) => (b as { text: string }).text);
   // 간판 문구 박스가 아니라 "주소:/영업시간:" 줄이 있는 진짜 정보 박스가 남고, 정보가 아닌 줄은 빠진다
-  assert.equal((boxes[0] as { text: string }).text, "주소: 서울 마포구 월드컵로 1\n영업시간: 매일 11:00 - 21:00");
+  assert.deepEqual(boxes, ["주소\n서울 마포구 월드컵로 1", "영업시간\n매일 11:00 - 21:00\n브레이크타임\n15:00~17:00"]);
 });
 
 // ---------------------------------------------------------------- 체크리스트
@@ -186,21 +187,19 @@ __두 명이면__ 세트가 좋아요.
 예약 | 권장 | 주말
 [[/TABLE]]`;
 
-test("체크리스트: 키워드 횟수에 목차 근사(소제목 1회 추가)가 포함된다", () => {
+test("체크리스트: 키워드 횟수는 본문+소제목(목차는 넣지 않으므로 근사하지 않음)", () => {
   const blocks = plainTextToBlocks(sampleBody);
-  // 본문 3번 + 소제목 1번 + 목차 근사 1번 = 5
+  // 본문 3번 + 소제목 1번 = 4
   const checks = evaluateChecks({
     title: "합정 맛집 분위기 메뉴 팁", blocks, tags: ["합정맛집", "합정"], keyword: "합정 맛집", business: null,
-    targets: { minBodyLength: 50, minSubheadingCount: 2, minTableCount: 1, maxTitleLength: 32 }, overlap: null, factCorpus: "",
+    targets: { minBodyLength: 50, minSubheadingCount: 2, minTableCount: 0, maxTitleLength: 32 }, overlap: null, factCorpus: "",
   });
   const kw = checks.find((c) => c.label.startsWith("본문 키워드"))!;
-  assert.equal(kw.detail, "5번(목차 포함)");
-  assert.ok(kw.pass);
+  assert.equal(kw.detail, "4번(소제목 포함)");
+  assert.ok(!kw.pass);
+  assert.ok(!checks.some((c) => c.label === "표 개수"), "표 목표가 0이면 표 검사는 하지 않는다");
   const emph = checks.find((c) => c.label === "강조 규칙")!;
   assert.ok(emph.pass, emph.detail);
-  // 실제 목차를 넣은 뒤에도 같은 숫자가 나와야 한다
-  const withToc = insertTableOfContents(blocks);
-  assert.equal(countPhrase(withToc.map((b) => ("text" in b ? b.text : "items" in b ? b.items.join("\n") : "")).join("\n"), "합정 맛집"), 5);
 });
 
 test("체크리스트: 실패 항목은 구체적인 재작성 지시문을 돌려준다", () => {
@@ -310,19 +309,55 @@ test("정보 라벨(**주차**)은 강조 횟수·백스톱·사진 캡션에서
   assert.equal(findSectionCaption(splitIntoSections(blocks)[1]), "**전용 주차장이 없어서** 대중교통을 추천해요.");
 });
 
-test("정보 박스는 글 맨 위(도입부보다 먼저)로 옮겨진다", () => {
+test("정보 박스는 '매장 정보' 소제목 바로 아래로(없으면 첫 소제목 앞에 만들어서)", () => {
   const p = parseDraftOutput(`<title>t</title><body>
 첫 도입 문장이에요.
-[[H]]소제목[[/H]]
+[[H]]메뉴[[/H]]
 본문이에요.
 [[정보]]
 주소: 서울 마포구
 영업시간: 11:00 - 21:00
 [[/정보]]
 </body>`);
-  assert.equal(p.blocks[0].type, "photoQuote");
-  assert.equal(p.blocks[1].type, "paragraph");
-  assert.equal(p.blocks.filter((b) => b.type === "photoQuote").length, 1);
+  assert.deepEqual(p.blocks.map((b) => b.type === "heading" ? `H:${b.text}` : b.type), ["paragraph", "H:매장 정보", "photoQuote", "photoQuote", "H:메뉴", "paragraph"]);
+  const q = parseDraftOutput(`<title>t</title><body>
+도입이에요.
+[[H]]매장 정보[[/H]]
+주차는 어려워요.
+[[H]]메뉴[[/H]]
+[[정보]]
+주소: 서울 마포구
+[[/정보]]
+</body>`);
+  assert.deepEqual(q.blocks.map((b) => b.type === "heading" ? `H:${b.text}` : b.type), ["paragraph", "H:매장 정보", "photoQuote", "paragraph", "H:메뉴"]);
+});
+
+test("내 블로그 글 구조 읽기: 인용구 스타일·지도 위치·인사·소제목, 예시는 생성 형식으로", () => {
+  const comp = (cls: string, lines: string[]) => `<div class="se-component ${cls}"><div class="se-component-content">${lines.map((l) => `<p class="se-text-paragraph se-text-paragraph-align-center"><span class="se-fs-">${l}</span></p>`).join("")}</div></div>`;
+  const html = `<div class="se-main-container">` +
+    comp("se-text se-l-default", ["안녕하세요? 성훈입니다!", "오늘은 범계역에", "다녀왔어요.", "", "맛있었어요!", "정말로", "좋았어요."]) +
+    `<div class="se-component se-image se-l-default"><img src="x"></div>` +
+    comp("se-quotation se-l-quotation_line", ["매장 정보"]) +
+    `<div class="se-component se-placesMap se-l-default"></div>` +
+    comp("se-quotation se-l-quotation_corner", ["주소", "경기 안양시 동안구", "평촌대로 1"]) +
+    comp("se-quotation se-l-default", ["평일 1시간 9,000원"]) +
+    comp("se-quotation se-l-quotation_line", ["총평"]) +
+    comp("se-text se-l-default", ["또 갈게요 &amp; 추천!", "다음에도", "올게요."]) + `</div>`;
+  const p = parsePostHtml(html);
+  assert.deepEqual(p.components.map((c) => c.kind), ["text", "image", "quotation", "placesMap", "quotation", "quotation", "quotation", "text"]);
+  const st = analyzeStructure([p]);
+  assert.equal(st.tableRate, 0);
+  assert.equal(st.headingStyle, "quotation_line");
+  assert.deepEqual(st.headingExamples.sort(), ["매장 정보", "총평"]);
+  assert.equal(st.greeting, "안녕하세요? 성훈입니다!");
+  assert.equal(st.infoQuoteRate, 1);
+  assert.equal(st.linesPerChunk, 3);
+  const ex = renderExample(p);
+  // 빈 줄 없이 이어진 줄은 한 문장으로, 소제목은 [[H]], 주소는 [[정보]], 가격 인용구는 일반 줄, 사진·지도 표시 없음
+  assert.ok(ex.includes("안녕하세요? 성훈입니다! 오늘은 범계역에 다녀왔어요."), ex);
+  assert.ok(ex.includes("[[H]]매장 정보[[/H]]") && ex.includes("[[정보]]\n주소\n경기 안양시 동안구\n평촌대로 1\n[[/정보]]"), ex);
+  assert.ok(ex.includes("\n평일 1시간 9,000원\n") && !ex.includes("(사진)") && !ex.includes("[[인용]]"), ex);
+  assert.ok(ex.includes("또 갈게요 & 추천!"), ex);
 });
 
 // ----------------------------------------------------------------

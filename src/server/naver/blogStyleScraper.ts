@@ -154,3 +154,17 @@ export async function scrapeRecentPosts(blogId: string, limit = 3): Promise<(Pos
     await ctx.close().catch(() => {});
   }
 }
+
+/**
+ * 글 한 개의 HTML(SmartEditor ONE)을 브라우저 없이 가져온다. PostView.naver는 iframe 없이 본문이
+ * 바로 들어 있어서 구조(인용구 스타일·지도 위치·문단 줄)까지 읽을 수 있고, Playwright보다 훨씬 빠르다.
+ */
+export async function fetchPostHtml(blogId: string, postNo: string): Promise<string> {
+  const url = `https://blog.naver.com/PostView.naver?blogId=${encodeURIComponent(blogId)}&logNo=${postNo}&redirect=Dlog&widgetTypeCall=true&directAccess=false`;
+  const res = await fetch(url, {
+    headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36" },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw new Error(`글 읽기 실패 ${res.status}`);
+  return res.text();
+}
