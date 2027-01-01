@@ -12,8 +12,9 @@
    PowerShell에서 `npm`이 "스크립트를 실행할 수 없으므로…"로 막히면 한 번만 실행: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
 2. Claude 구독 로그인(토큰 과금 아님):
    ```
-   npx @anthropic-ai/claude-code login
+   npx @anthropic-ai/claude-code auth login
    ```
+   (예전 버전은 `npx @anthropic-ai/claude-code login` — 최신 버전에서는 "unknown command"가 나옵니다)
 3. 설치 및 환경변수:
    ```
    npm install

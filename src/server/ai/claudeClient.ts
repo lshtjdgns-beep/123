@@ -5,11 +5,12 @@ import path from "node:path";
 import { query, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 // 인증은 의도적으로 apiKey를 넘기지 않는다. SDK가 로컬 claude CLI를 서브프로세스로
-// 띄우고, 그 프로세스는 `npx @anthropic-ai/claude-code login`으로 만든 OAuth(구독)
+// 띄우고, 그 프로세스는 `npx @anthropic-ai/claude-code auth login`으로 만든 OAuth(구독)
 // 자격을 쓴다(토큰 과금 아님).
 
 export class ClaudeAuthError extends Error {
-  constructor(message = "Claude 로그인이 풀려 있습니다. 터미널에서 `npx @anthropic-ai/claude-code login`을 실행해 다시 로그인해주세요.") {
+  // 최신 Claude Code는 로그인 명령이 `login` → `auth login`으로 바뀌었다(예전 명령은 "unknown command").
+  constructor(message = "Claude 로그인이 풀려 있습니다. 터미널(PowerShell)에서 `npx @anthropic-ai/claude-code auth login`을 실행해 다시 로그인해주세요.") {
     super(message);
     this.name = "ClaudeAuthError";
   }
@@ -50,8 +51,24 @@ function claudeSubprocessEnv(): Record<string, string | undefined> | undefined {
  * 파이프라인 시작 시 / 설정 페이지 "인증 상태 확인"에서 사용.
  * (이게 없으면 로그인이 풀린 채로 사진 25장짜리 실행이 전부 실패할 때까지 수십 분을 날린다)
  */
+/**
+ * 로그인 파일은 있는데 토큰이 비어 있는 상태: Claude는 갱신 토큰이 거부되면(만료·폐기) 파일은 두고
+ * 토큰만 빈 문자열로 지운다. "파일 없음"과 구분해서 "만료"로 안내한다.
+ */
+function hasExpiredLoginFile(): boolean {
+  const oauth = readOauth();
+  return oauth !== null && !oauth.accessToken && !oauth.refreshToken;
+}
+
 export function checkClaudeCredentialsLocal(): { ok: boolean; message: string; apiKeyIgnored: boolean } {
   const apiKeyIgnored = Boolean(process.env.ANTHROPIC_API_KEY) && hasSubscriptionLogin();
+  if (hasExpiredLoginFile() && !process.env.ANTHROPIC_API_KEY) {
+    return {
+      ok: false,
+      message: "Claude 로그인이 만료되었습니다. 터미널(PowerShell)에서 `npx @anthropic-ai/claude-code auth login`을 실행해 다시 로그인해주세요.",
+      apiKeyIgnored: false,
+    };
+  }
   if (hasSubscriptionLogin()) {
     return { ok: true, message: "Claude 구독 로그인이 확인되었습니다.", apiKeyIgnored };
   }
