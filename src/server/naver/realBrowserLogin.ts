@@ -38,8 +38,9 @@ export function launchRealBrowser(url: string, opts: { executable?: string; extr
   const exe = opts.executable ?? findSystemBrowser();
   if (!exe) throw new Error("Edge나 Chrome을 찾지 못했습니다.");
   fs.mkdirSync(LOGIN_PROFILE_DIR, { recursive: true });
+  // turbopackIgnore: 실행 파일 경로가 동적이라 빌드가 프로젝트 전체를 추적하려는 경고를 끈다(로컬 전용 앱)
   const child = spawn(
-    exe,
+    /*turbopackIgnore: true*/ exe,
     [`--user-data-dir=${LOGIN_PROFILE_DIR}`, `--remote-debugging-port=${PORT}`, "--no-first-run", "--no-default-browser-check", ...(opts.extraArgs ?? []), url],
     { detached: true, stdio: "ignore" },
   );
