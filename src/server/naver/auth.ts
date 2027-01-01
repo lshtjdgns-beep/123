@@ -4,6 +4,7 @@ import type { BrowserContext, Page } from "playwright";
 import { sessionStatePath } from "@/lib/paths";
 import { getPublicContext, launchHeadedNaverContext, launchHeadlessNaverContext, saveStorageState, ensureSessionsDir } from "../browser/playwrightManager";
 import { naverLogin } from "./naverSelectors";
+import { closeRealBrowser, connectRealBrowser, findSystemBrowser, launchRealBrowser, listTabs, looksLoggedIn } from "./realBrowserLogin";
 import { recordNaverSession, markSessionValidated } from "../db/repositories/naverSessions";
 import { setActiveBlogId, getActiveBlogId } from "../db/repositories/settings";
 
@@ -21,7 +22,13 @@ export type LoginStatus = {
   startedAt: number | null;
 };
 
-type LoginFlow = { status: LoginStatus; context: BrowserContext | null; cancel: () => Promise<void> };
+type LoginFlow = {
+  status: LoginStatus;
+  context: BrowserContext | null;
+  cancel: () => Promise<void>;
+  /** 진짜 브라우저 창 로그인일 때: 취소·종료 시 그 창을 닫는다 */
+  extraCleanup?: () => Promise<void>;
+};
 
 const g = globalThis as unknown as { __naverLogin?: LoginFlow };
 
@@ -80,6 +87,9 @@ async function cleanup(flow: LoginFlow) {
   const ctx = flow.context;
   flow.context = null;
   if (ctx) await ctx.close().catch(() => {});
+  const extra = flow.extraCleanup;
+  flow.extraCleanup = undefined;
+  if (extra) await extra().catch(() => {});
 }
 
 function beginFlow(method: "manual" | "qr"): LoginFlow {
@@ -101,7 +111,55 @@ function beginFlow(method: "manual" | "qr"): LoginFlow {
  * PC 화면 로그인: headed 창에서 사용자가 직접 아이디/비번(캡차 포함) 입력.
  * ⚠ 폰에서는 쓸 수 없다(창이 PC 모니터에 뜬다) — UI에서 폰이면 비활성화.
  */
+const REAL_BROWSER_TIMEOUT_MS = 10 * 60_000; // 보안문자·2차 인증까지 여유 있게
+
+/**
+ * PC 화면 로그인(Windows): 프로그램이 조종하지 않는 진짜 Edge 창에서 사용자가 직접 로그인·2차 인증을
+ * 끝내면, 탭 주소로 완료를 감지한 뒤에만 붙어서 쿠키를 가져오고 창을 닫는다(realBrowserLogin.ts 참고).
+ */
+async function startRealBrowserLogin(): Promise<LoginStatus> {
+  const flow = beginFlow("manual");
+  launchRealBrowser(naverLogin.loginUrl);
+  flow.extraCleanup = () => closeRealBrowser();
+  void (async () => {
+    const deadline = Date.now() + REAL_BROWSER_TIMEOUT_MS;
+    let seen = false;
+    let checkedUrls = "";
+    try {
+      while (flow.status.state === "waiting") {
+        if (Date.now() > deadline) throw new Error("로그인 대기 시간(10분)이 지났습니다. 다시 시도해주세요.");
+        await new Promise((r) => setTimeout(r, POLL_MS));
+        const tabs = await listTabs();
+        if (!tabs || !tabs.length) {
+          if (seen) throw new Error("로그인 창이 닫혔습니다.");
+          continue; // 아직 창이 뜨는 중
+        }
+        seen = true;
+        const urls = tabs.map((t) => t.url).join("|");
+        if (!looksLoggedIn(tabs) || urls === checkedUrls) continue;
+        checkedUrls = urls;
+        // 로그인이 끝난 것 같을 때만 붙어서 쿠키로 확인(로그인 중에는 페이지에 붙지 않는다)
+        const browser = await connectRealBrowser();
+        const context = browser.contexts()[0];
+        if (context && (await hasLoginCookies(context))) {
+          await finishLogin(flow, context);
+          await closeRealBrowser(browser);
+          flow.extraCleanup = undefined;
+          break;
+        }
+        await browser.close().catch(() => {}); // 연결만 끊는다(창은 그대로)
+      }
+    } catch (e) {
+      if (flow.status.state === "waiting") flow.status = { ...flow.status, state: "failed", error: (e as Error).message };
+    } finally {
+      await cleanup(flow);
+    }
+  })();
+  return flow.status;
+}
+
 export async function startManualLogin(): Promise<LoginStatus> {
+  if (process.platform === "win32" && findSystemBrowser()) return startRealBrowserLogin();
   const flow = beginFlow("manual");
   const context = await launchHeadedNaverContext(null);
   flow.context = context;

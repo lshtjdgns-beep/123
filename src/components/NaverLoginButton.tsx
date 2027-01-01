@@ -74,7 +74,10 @@ export default function NaverLoginButton({ onLoggedIn }: { onLoggedIn?: (blogId:
       {phone && <p className="text-xs text-muted">폰에서는 QR 로그인만 됩니다. PC 화면 로그인은 로그인 창이 PC 모니터에 뜹니다.</p>}
 
       {waiting && status?.method === "manual" && (
-        <p className="text-sm text-brand">PC 화면에 뜬 네이버 로그인 창에서 아이디/비밀번호를 입력하세요. 로그인되면 자동으로 감지합니다.</p>
+        <div className="space-y-1 text-sm text-brand">
+          <p>PC 화면에 새 Edge 창이 열립니다. 평소처럼 로그인하세요 — 아이디·비밀번호, 그 창의 <b>QR 코드 로그인</b> 모두 됩니다.</p>
+          <p>보안문자·2차 인증까지 마치고 네이버 첫 화면이 나오면 자동으로 감지해서 창을 닫아요(최대 10분).</p>
+        </div>
       )}
       {waiting && status?.method === "qr" && status.qrDataUrl && (
         <div className="rounded-lg border border-line p-3">
