@@ -36,9 +36,17 @@ export function getLoginStatus(): LoginStatus {
   return g.__naverLogin?.status ?? idleStatus();
 }
 
-async function hasLoginCookies(context: BrowserContext): Promise<boolean> {
+/**
+ * 로그인이 "끝났는지". NID_SES 하나만 보면 2차 인증 도중(아직 확인 전)에도 잠깐 생기는 쿠키를
+ * 완료로 오판해 창을 닫아버릴 수 있다 → NID_SES + NID_AUT 둘 다 있고, 화면도 로그인 페이지
+ * (nid.naver.com)를 벗어났을 때만 완료로 본다.
+ */
+async function hasLoginCookies(context: BrowserContext, page?: Page): Promise<boolean> {
   const cookies = await context.cookies("https://www.naver.com");
-  return cookies.some((c) => c.name === naverLogin.sessionCookie);
+  const both = cookies.some((c) => c.name === naverLogin.sessionCookie) && cookies.some((c) => c.name === naverLogin.authCookie);
+  if (!both) return false;
+  if (page && !page.isClosed() && /nid\.naver\.com/.test(page.url())) return false;
+  return true;
 }
 
 /** https://blog.naver.com/MyBlog.naver 리다이렉트 결과에서 blogId를 얻는다 */
@@ -105,7 +113,7 @@ export async function startManualLogin(): Promise<LoginStatus> {
       while (flow.status.state === "waiting") {
         if (Date.now() > deadline) throw new Error("로그인 대기 시간(5분)이 지났습니다.");
         if (page.isClosed()) throw new Error("로그인 창이 닫혔습니다.");
-        if (await hasLoginCookies(context)) {
+        if (await hasLoginCookies(context, page)) {
           await finishLogin(flow, context);
           break;
         }
@@ -154,6 +162,7 @@ export async function startQrLogin(): Promise<LoginStatus> {
     try {
       while (flow.status.state === "waiting") {
         if (Date.now() > deadline) throw new Error("QR 로그인 대기 시간(10분)이 지났습니다. 다시 시도해주세요.");
+        // QR 페이지는 폰에서 승인해도 화면이 안 바뀔 수 있어 쿠키 두 개로만 판단
         if (await hasLoginCookies(context)) {
           await finishLogin(flow, context);
           break;
